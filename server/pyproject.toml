@@ -25,6 +25,7 @@ llmwatch-migrate = "llmwatch_server.migrate:main"
 llmwatch-worker = "llmwatch_server.worker:run"
 llmwatch-judge = "llmwatch_server.judge_worker:run"
 llmwatch-alerter = "llmwatch_server.alerter:run"
+llmwatch-seed-demo = "llmwatch_server.seed:main"
 
 [build-system]
 requires = ["uv_build>=0.13.5,<0.14.0"]
