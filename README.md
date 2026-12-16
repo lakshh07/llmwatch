@@ -6,7 +6,7 @@ A small observability and evaluation platform for LLM apps. It records every cal
 - **Cost and latency**: per-call cost from token counts, latency, time-to-first-token for streams, and error tracking.
 - **Evals**: rule-based checks (empty output, invalid JSON, slow), an optional LLM-as-judge score, and 👍/👎 feedback from the dashboard.
 - **Alerts**: rules like "error rate above 10% in the last hour", posted to a Slack-compatible webhook when they start firing and when they resolve.
-- **Dashboard**: Streamlit app with totals, cost by model, quality scores, an event browser and alert management.
+- **Dashboard**: time-scoped cost, error-rate, and latency trends; quality scores; an event browser; and alert management.
 
 ## How it works
 
@@ -22,7 +22,7 @@ flowchart LR
     judge -.-> claude[Claude API]
     alerter[Alerter] -- "every 60s" --> pg
     alerter -- webhook --> slack[Slack / webhook]
-    dashboard[Dashboard · Streamlit] -- "/v1/stats, /v1/events, /v1/alerts" --> api
+    dashboard[Dashboard · Streamlit] -- "/v1/stats, /v1/trends, /v1/events, /v1/alerts" --> api
     api --> pg
 ```
 
@@ -56,17 +56,26 @@ docker compose --profile app up --build
 from anthropic import Anthropic
 from llmwatch import LLMWatch, wrap_anthropic
 
-watch = LLMWatch(api_key="<your LLMWATCH_API_KEY>", host="http://localhost:8000")
+watch = LLMWatch(
+    api_key="<your LLMWATCH_API_KEY>",
+    host="http://localhost:8000",
+    project="support-bot",
+    environment="prod",
+    tags={"team": "ai-platform"},
+)
 client = wrap_anthropic(Anthropic(), watch)
 
 client.messages.create(
     model="claude-haiku-5-5",
     max_tokens=1024,
     messages=[{"role": "user", "content": "Say hi"}],
+    llmwatch={"tags": {"prompt_version": "v3", "endpoint": "welcome"}},
 )
 ```
 
-`wrap_openai(OpenAI(), watch)` works the same way for `client.chat.completions.create`. Both support `stream=True`. Events are sent in batches every 2 seconds and flushed when your program exits.
+`project`, `environment`, and `tags` scope all events sent through this client. The optional `llmwatch` argument adds or overrides metadata for one call; it is removed before the request reaches Anthropic or OpenAI. `wrap_openai(OpenAI(), watch)` works the same way for `client.chat.completions.create`. Both support `stream=True`. Events are sent in batches every 2 seconds and flushed when your program exits.
+
+The dashboard filters events by time range, project, environment, model, and status. It uses those same filters for totals and trends, including cost, error rate, average latency, and p95 latency.
 
 ## Local development
 
@@ -87,6 +96,22 @@ uv run llmwatch-worker                                             # stream -> P
 uv run llmwatch-alerter                                            # alert rules
 uv run llmwatch-judge                                              # optional: LLM judge
 uv run --env-file .env streamlit run dashboard/src/llmwatch_dashboard/app.py   # dashboard on :8501
+```
+
+### Try it locally
+
+With the local stack already running, create seven days of safe, synthetic events:
+
+```bash
+uv run llmwatch-seed-demo
+```
+
+This is idempotent: rerunning it does not duplicate its events. It creates data for `support-bot` (`prod` and `staging`) and `research-assistant` (`prod`), including successes, errors, scores, costs, and latency variation. Open http://localhost:8501, select **Last 7 days**, `support-bot`, and `prod` to explore the dashboard.
+
+For a smaller or larger data set:
+
+```bash
+uv run llmwatch-seed-demo --days 30 --events-per-hour 8
 ```
 
 ### Checks
@@ -134,13 +159,16 @@ All endpoints except `/health` need the API key. Interactive docs are at `/docs`
 | Method   | Path                            | What it does                                |
 | -------- | ------------------------------- | ------------------------------------------- |
 | `POST`   | `/v1/ingest`                    | Accept a batch of events (used by the SDK)  |
-| `GET`    | `/v1/events`                    | Recent events, filter by `model` / `status` |
-| `GET`    | `/v1/stats`                     | Totals, cost by model, score averages       |
+| `GET`    | `/v1/events`                    | Recent events, filterable by scope and time |
+| `GET`    | `/v1/stats`                     | Scoped totals, cost by model, score averages |
+| `GET`    | `/v1/trends`                    | Time-bucketed cost, errors, average and p95 latency |
 | `GET`    | `/v1/events/{id}/scores`        | Scores for one event                        |
 | `POST`   | `/v1/events/{id}/scores`        | Add a score (e.g. human feedback)           |
 | `GET`    | `/v1/alerts`                    | Alert rules and their current state         |
 | `POST`   | `/v1/alerts`                    | Create an alert rule                        |
 | `DELETE` | `/v1/alerts/{id}`               | Delete an alert rule                        |
+
+`/v1/events` and `/v1/stats` accept `project`, `environment`, `model`, `status`, `from`, and `to`. `/v1/trends` requires `from` and `to`, accepts the same scope filters, and accepts `interval=hour` or `interval=day`.
 
 ## Project layout
 

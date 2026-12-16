@@ -6,6 +6,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 class Event(BaseModel):
     id: str
     type: Literal["generation"]
+    project: str = "default"
+    environment: str = "unknown"
+    tags: dict[str, str] = Field(default_factory=dict)
     model: str | None = None
     input: Any = None
     output: str | None = None

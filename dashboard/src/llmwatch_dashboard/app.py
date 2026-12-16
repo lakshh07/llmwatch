@@ -1,4 +1,5 @@
 from datetime import datetime
+from time import time
 from typing import Any
 
 import httpx
@@ -7,16 +8,43 @@ import streamlit as st
 from llmwatch_dashboard import api
 
 ALL = "All"
+TIME_RANGES = {
+    "Last hour": 3600,
+    "Last 24 hours": 86400,
+    "Last 7 days": 604800,
+    "Last 30 days": 2592000,
+}
 
 
 @st.cache_data(ttl=10)
-def load_stats() -> dict[str, Any]:
-    return api.fetch_stats()
+def load_stats(filters: tuple[tuple[str, str | float], ...]) -> dict[str, Any]:
+    return api.fetch_stats(dict(filters))
 
 
 @st.cache_data(ttl=10)
-def load_events(limit: int, model: str | None, status: str | None) -> list[dict]:
-    return api.fetch_events(limit=limit, model=model, status=status)
+def load_events(
+    limit: int,
+    model: str | None,
+    status: str | None,
+    project: str | None,
+    environment: str | None,
+    start: float,
+    end: float,
+) -> list[dict]:
+    return api.fetch_events(
+        limit=limit,
+        model=model,
+        status=status,
+        project=project,
+        environment=environment,
+        start=start,
+        end=end,
+    )
+
+
+@st.cache_data(ttl=10)
+def load_trends(filters: tuple[tuple[str, str | float], ...]) -> list[dict]:
+    return api.fetch_trends(dict(filters))
 
 
 @st.cache_data(ttl=10)
@@ -85,8 +113,29 @@ if not api.has_api_key():
     )
     st.stop()
 
+# --- Sidebar filters -------------------------------------------------------
+st.sidebar.header("Filters")
+range_label = st.sidebar.segmented_control(
+    "Time range", list(TIME_RANGES), default="Last 24 hours"
+)
+project_pick = st.sidebar.text_input("Project", value="default")
+environment_pick = st.sidebar.text_input("Environment", value="unknown")
+end_time = time()
+project_filter = project_pick or None
+environment_filter = environment_pick or None
+start_time = end_time - TIME_RANGES[range_label or "Last 24 hours"]
+scope_filters = {
+    "from": start_time,
+    "to": end_time,
+    "project": project_filter,
+    "environment": environment_filter,
+}
+scope_key = tuple(
+    sorted((key, value) for key, value in scope_filters.items() if value is not None)
+)
+
 try:
-    stats = load_stats()
+    stats = load_stats(scope_key)
 except httpx.HTTPStatusError as e:
     if e.response.status_code == 401:
         st.error("API key rejected. Start the dashboard with LLMWATCH_API_KEY set.")
@@ -97,12 +146,27 @@ except httpx.HTTPError:
     st.error("Can't reach the LLMWatch API. Is the server running on port 8000?")
     st.stop()
 
-# --- Sidebar filters -------------------------------------------------------
-st.sidebar.header("Filters")
 model_choices = [ALL] + [m["model"] for m in stats["by_model"] if m["model"]]
 model_pick = st.sidebar.selectbox("Model", model_choices)
 status_pick = st.sidebar.selectbox("Status", [ALL, "ok", "error", "incomplete"])
 limit = st.sidebar.slider("Max events", min_value=10, max_value=500, value=50)
+model_filter = None if model_pick == ALL else model_pick
+status_filter = None if status_pick == ALL else status_pick
+overview_filters = {
+    **scope_filters,
+    "model": model_filter,
+    "status": status_filter,
+}
+overview_key = tuple(
+    sorted((key, value) for key, value in overview_filters.items() if value is not None)
+)
+
+try:
+    stats = load_stats(overview_key)
+    trends = load_trends(overview_key)
+except httpx.HTTPError:
+    st.error("Can't reach the LLMWatch API. Is the server running on port 8000?")
+    st.stop()
 
 # --- Firing alerts banner -------------------------------------------------
 try:
@@ -130,6 +194,26 @@ with overview_tab:
     c3.metric("Avg latency", f"{stats['avg_latency']:.0f} ms")
     c4.metric("Errors", stats["error_count"])
 
+    st.subheader("Trends")
+    if trends:
+        trend_rows = [
+            {**point, "time": datetime.fromtimestamp(point["time"])} for point in trends
+        ]
+        cost_chart, error_chart = st.columns(2)
+        cost_chart.line_chart(trend_rows, x="time", y="cost", alt="Cost over time")
+        error_chart.line_chart(
+            trend_rows, x="time", y="error_rate", alt="Error rate over time"
+        )
+        latency_chart, p95_chart = st.columns(2)
+        latency_chart.line_chart(
+            trend_rows, x="time", y="avg_latency", alt="Average latency over time"
+        )
+        p95_chart.line_chart(
+            trend_rows, x="time", y="p95_latency", alt="P95 latency over time"
+        )
+    else:
+        st.info("No events in the selected time range.")
+
     # --- Cost per model --------------------------------------------------------
     st.subheader("Cost by model")
     if stats["by_model"]:
@@ -155,8 +239,12 @@ with overview_tab:
     st.subheader("Recent events")
     events = load_events(
         limit,
-        None if model_pick == ALL else model_pick,
-        None if status_pick == ALL else status_pick,
+        model_filter,
+        status_filter,
+        project_filter,
+        environment_filter,
+        start_time,
+        end_time,
     )
     rows = [
         {

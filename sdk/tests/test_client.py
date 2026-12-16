@@ -51,6 +51,15 @@ def event(n: int) -> dict:
     return {"id": str(n)}
 
 
+def scoped_event(n: int) -> dict:
+    return {
+        "id": str(n),
+        "project": "default",
+        "environment": "unknown",
+        "tags": {},
+    }
+
+
 def test_flush_posts_queued_events(server: FakeServer) -> None:
     watch = make_watch()
     for n in range(3):
@@ -63,7 +72,29 @@ def test_flush_posts_queued_events(server: FakeServer) -> None:
     assert request.method == "POST"
     assert request.url == "http://test/v1/ingest"
     assert request.headers["Authorization"] == "Bearer test-key"
-    assert server.batches() == [[event(0), event(1), event(2)]]
+    assert server.batches() == [[scoped_event(0), scoped_event(1), scoped_event(2)]]
+
+
+def test_log_merges_client_and_event_metadata(server: FakeServer) -> None:
+    watch = make_watch(
+        project="support-bot",
+        environment="prod",
+        tags={"team": "ai"},
+    )
+    watch.log({"id": "one", "tags": {"prompt_version": "v3"}})
+
+    watch.flush()
+
+    assert server.batches() == [
+        [
+            {
+                "id": "one",
+                "project": "support-bot",
+                "environment": "prod",
+                "tags": {"team": "ai", "prompt_version": "v3"},
+            }
+        ]
+    ]
 
 
 def test_flush_with_empty_queue_sends_nothing(server: FakeServer) -> None:
@@ -82,7 +113,7 @@ def test_flush_caps_request_at_batch_size(server: FakeServer) -> None:
     watch.flush()
 
     assert all(len(b) <= 50 for b in server.batches())
-    assert server.batches()[0] == [event(n) for n in range(50)]
+    assert server.batches()[0] == [scoped_event(n) for n in range(50)]
 
 
 def test_flush_sends_every_queued_event(server: FakeServer) -> None:
@@ -103,7 +134,7 @@ def test_background_thread_flushes_automatically(server: FakeServer) -> None:
     while not server.requests and time.monotonic() < deadline:
         time.sleep(0.01)
 
-    assert server.batches() == [[event(1)]]
+    assert server.batches() == [[scoped_event(1)]]
 
 
 def test_log_drops_events_when_queue_is_full(server: FakeServer) -> None:

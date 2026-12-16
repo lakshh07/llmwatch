@@ -13,6 +13,9 @@ class LLMWatch:
         host: str = "http://localhost:8000",
         batch_size: int = 50,
         flush_interval: float = 2.0,
+        project: str = "default",
+        environment: str = "unknown",
+        tags: dict[str, str] | None = None,
     ) -> None:
         self.queue: queue.Queue[dict] = queue.Queue(maxsize=10_000)
         self.http = httpx2.Client(
@@ -20,10 +23,23 @@ class LLMWatch:
         )
         self.batch_size = batch_size
         self.flush_interval = flush_interval
+        self.metadata = {
+            "project": project,
+            "environment": environment,
+            "tags": dict(tags or {}),
+        }
         atexit.register(self.flush)
         threading.Thread(target=self._loop, daemon=True).start()
 
     def log(self, event: dict) -> None:
+        event = dict(event)
+        event_tags = event.pop("tags", {})
+        event = {
+            **self.metadata,
+            **event,
+            "tags": {**self.metadata["tags"], **event_tags},
+        }
+
         try:
             self.queue.put_nowait(event)
         except queue.Full:

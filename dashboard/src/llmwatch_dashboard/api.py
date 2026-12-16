@@ -17,8 +17,17 @@ def _headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {api_key}"}
 
 
-def fetch_stats() -> dict[str, Any]:
-    response = httpx.get(f"{_base_url()}/v1/stats", headers=_headers(), timeout=5)
+def _clean_params(params: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in params.items() if value is not None}
+
+
+def fetch_stats(params: dict[str, Any] | None = None) -> dict[str, Any]:
+    response = httpx.get(
+        f"{_base_url()}/v1/stats",
+        params=_clean_params(params or {}),
+        headers=_headers(),
+        timeout=5,
+    )
     response.raise_for_status()
     return response.json()
 
@@ -27,16 +36,37 @@ def fetch_events(
     limit: int = 50,
     model: str | None = None,
     status: str | None = None,
+    project: str | None = None,
+    environment: str | None = None,
+    start: float | None = None,
+    end: float | None = None,
 ) -> list[dict[str, Any]]:
     # httpx sends None as an empty string (?model=), which the API treats as
     # "model must equal ''". Drop the filters that aren't set.
-    params = {
-        key: value
-        for key, value in {"limit": limit, "model": model, "status": status}.items()
-        if value is not None
-    }
+    params = _clean_params(
+        {
+            "limit": limit,
+            "model": model,
+            "status": status,
+            "project": project,
+            "environment": environment,
+            "from": start,
+            "to": end,
+        }
+    )
     response = httpx.get(
         f"{_base_url()}/v1/events", params=params, headers=_headers(), timeout=5
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+def fetch_trends(params: dict[str, Any]) -> list[dict[str, Any]]:
+    response = httpx.get(
+        f"{_base_url()}/v1/trends",
+        params=_clean_params(params),
+        headers=_headers(),
+        timeout=5,
     )
     response.raise_for_status()
     return response.json()

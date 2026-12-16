@@ -42,6 +42,9 @@ def wrap_openai(client, watch):
     original = client.chat.completions.create
 
     def create(*args, **kwargs):
+        # `llmwatch` is our metadata, not an OpenAI parameter. Remove it
+        # before forwarding the request to the provider client.
+        call_metadata = kwargs.pop("llmwatch", {})
         start = time.perf_counter()
         event = {
             "id": uuid.uuid4().hex,
@@ -50,6 +53,7 @@ def wrap_openai(client, watch):
             "input": kwargs.get("messages"),
             "start_time": time.time(),
             "status": "incomplete",
+            **call_metadata,
         }
 
         streaming = False

@@ -31,6 +31,8 @@ def wrap_anthropic(client, watch):
     original = client.messages.create
 
     def create(*args, **kwargs):
+        # `llmwatch` is our metadata, not an Anthropic parameter.
+        call_metadata = kwargs.pop("llmwatch", {})
         start = time.perf_counter()
         event = {
             "id": uuid.uuid4().hex,
@@ -42,6 +44,7 @@ def wrap_anthropic(client, watch):
             },
             "start_time": time.time(),
             "status": "incomplete",
+            **call_metadata,
         }
 
         streaming = False

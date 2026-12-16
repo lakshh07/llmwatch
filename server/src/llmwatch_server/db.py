@@ -2,7 +2,7 @@ from collections.abc import Iterator
 from functools import lru_cache
 from typing import Any
 
-from sqlalchemy import JSON, Engine, ForeignKey, create_engine
+from sqlalchemy import JSON, Engine, ForeignKey, Index, create_engine
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
@@ -15,9 +15,23 @@ class Base(DeclarativeBase):
 
 class EventRow(Base):
     __tablename__ = "events"
+    __table_args__ = (
+        Index(
+            "ix_events_project_environment_start_time",
+            "project",
+            "environment",
+            "start_time",
+        ),
+        Index("ix_events_model_start_time", "model", "start_time"),
+    )
 
     id: Mapped[str] = mapped_column(primary_key=True)
     type: Mapped[str]
+    project: Mapped[str] = mapped_column(default="default", index=True)
+    environment: Mapped[str] = mapped_column(default="unknown", index=True)
+    tags: Mapped[dict[str, str]] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"), default=dict
+    )
     model: Mapped[str | None]
     cost: Mapped[float | None]
     input: Mapped[Any | None] = mapped_column(
