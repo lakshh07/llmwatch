@@ -2,6 +2,8 @@
 
 A small observability and evaluation platform for LLM apps. It records every call your app makes to an AI model, shows what it cost and how long it took, scores whether the answers are any good, and alerts you when something goes wrong.
 
+[Watch the local walkthrough](assets/llmwatch-walkthrough.mov)
+
 - **SDK**: wrap your OpenAI or Anthropic client with one line; calls are logged in the background and never slow down or crash your app.
 - **Cost and latency**: per-call cost from token counts, latency, time-to-first-token for streams, and error tracking.
 - **Evals**: rule-based checks (empty output, invalid JSON, slow), an optional LLM-as-judge score, and 👍/👎 feedback from the dashboard.
